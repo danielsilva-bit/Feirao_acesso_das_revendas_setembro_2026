@@ -658,6 +658,21 @@
   .badge.b-mus { background: var(--acc-mus-bg); color: var(--acc-mus); }
   .badge.b-grn { background: var(--acc-grn-bg); color: var(--acc-grn); }
   .badge.b-sem { background: #FBEAEC; color: var(--danger); }
+  .badge.b-cinza { background: var(--gray-bg); color: var(--muted); }
+  #rk-combos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
+  .combo { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border-radius: 14px; border: 2px solid transparent; background: var(--gray-bg); cursor: pointer; font: inherit; text-align: left; }
+  .combo:hover { border-color: #D5D9E0; }
+  .combo.on { border-color: #33517A; background: #fff; }
+  .combo-l { font-size: 13px; color: var(--muted); }
+  .combo-n { font-size: 26px; font-weight: 700; line-height: 1.1; }
+  .combo-s { font-size: 11px; color: var(--muted); }
+  .combo-pa .combo-n { color: #2E8B57; }
+  .pa-chip { display: inline-block; min-width: 26px; padding: 2px 8px; border-radius: 999px; background: #E3F4EA; color: #1F6B42; font-weight: 700; text-align: center; }
+  .tree th.pt-cel, .tree td.pt-cel { text-align: center; min-width: 240px; white-space: nowrap; padding-left: 14px; padding-right: 14px; }
+  .pt-badges { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: nowrap; }
+  .pt-badges .badge { min-width: 74px; text-align: center; }
+  #previa-aviso { display: none; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #FFF6DD; color: #7A5A00; font-size: 13px; }
+  @media (max-width: 720px) { #rk-combos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .badge.b-des { background: var(--acc-mus-bg); color: var(--acc-mus); }
   .badge.b-ubr { background: #E4FBEE; color: #00813B; }
   .badge.b-c6 { background: var(--steel-bg); color: var(--steel); }
@@ -842,6 +857,14 @@
       <label>Comercial</label>
       <div class="msel" id="f-comercial"></div>
     </div>
+    <div class="field">
+      <label>Status Pgto</label>
+      <div class="msel" id="f-pgto"></div>
+    </div>
+    <div class="field">
+      <label>Termo de aceite</label>
+      <div class="msel" id="f-termo"></div>
+    </div>
 
     <div class="actions">
       <button class="btn btn-gold" id="refresh-btn">↻ Atualizar</button>
@@ -931,6 +954,8 @@
   </div>
 
   <div id="ranking-view">
+    <div id="previa-aviso">Prévia: o termo de aceite está simulado. Quando a coluna Status Termo existir na Base_lojas, o Dash passa a usar o dado real.</div>
+    <div id="rk-combos"></div>
     <div class="toolbar">
       <div class="field">
         <label>Acesso ao Dash</label>
@@ -957,6 +982,7 @@
           <th>GP › GN › Loja</th>
           <th class="num">Sem estoque (+desat.)</th>
           <th class="num">Lojas</th>
+          <th class="pt-cel" title="Lojas sem estoque que pagaram e aceitaram o termo">Pagou e aceitou</th>
           <th>Acesso ao Dash</th>
           <th>Ações</th>
         </tr></thead>
@@ -1262,6 +1288,8 @@ const EXPOSED_HEADERS = [
   'Senha',
   'Comercial',
   'Telefone Onboarding',  // (17/11/2026) WhatsApp/telefone do responsável da loja
+  'Status Pgto',   // (PRÉVIA 23/11) coluna R da Base_lojas -> Pago / Em atraso
+  'Status Termo',  // (PRÉVIA 23/11) aceite do termo (V3) -> coluna nova S da Base_lojas
   'Telefone GN'   // (17/11/2026) id do GN no Ranking/Atuação; na Base_lojas antiga o cabeçalho era "Envio Atualização Estoque"
 ];
 
@@ -1270,7 +1298,9 @@ const FILTER_COLUMNS = {
   'f-gn': 'GN_NOME',
   'f-faixa-estoque': 'Faixa Estoque',
   'f-faixa-atualizacao': 'Faixa de Atualização',
-  'f-comercial': 'Comercial'
+  'f-comercial': 'Comercial',
+  'f-pgto': 'Status Pgto',
+  'f-termo': 'Status Termo'
 };
 
 // Cada filtro da toolbar agora aceita múltiplos valores marcados ao mesmo
@@ -2353,6 +2383,7 @@ function renderEvolucaoTable(evolucao) {
 
 /* ==================== BACKEND (log + e-mail) ==================== */
 function callBackend(action, extra) {
+  if (PREVIA) return Promise.resolve({ ok: true, previa: true });
   const payload = Object.assign({ action: action, email: userEmail }, extra || {});
   return fetch(LOG_WEBAPP_URL, {
     method: 'POST',
@@ -2791,6 +2822,7 @@ function copiarAtu(txt) {
   fb(); return Promise.resolve();
 }
 function postAtu(payload) {
+  if (PREVIA) return Promise.resolve({ ok: true, previa: true });
   return fetch(ATUACAO_WEBAPP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(Object.assign({ email: userEmail }, payload)) }).then(function (r) { return r.json(); });
 }
@@ -2925,7 +2957,8 @@ function lojaDe(row) {
   const des = isEstoqueCritico(row) === false && normalizeKey(row[I_('Faixa de Atualização')]) !== 'ate 15 dias';
   return { row: row, nome: row[I_('REV_NOME')], cnpj: cnpjKeyAtu(row[I_('REV_CNPJ')]), sem: sem, des: des, estoque: row[I_('Estoque')],
     faixa: row[I_('Faixa de Atualização')], login: row[I_('Login')], senha: row[I_('Senha')], email: row[I_('Email Onboarding')], gnId: row.gnId, gp: row[I_('GP_NOME')],
-    resp: String(row[I_('Resp. Onboarding')] || '').trim(), tel: telWhatsAtu([row[I_('Telefone Onboarding')]]) };
+    resp: String(row[I_('Resp. Onboarding')] || '').trim(), tel: telWhatsAtu([row[I_('Telefone Onboarding')]]),
+    pgto: row[I_('Status Pgto')], termo: row[I_('Status Termo')] };
 }
 function limparSenhaOrigem(v) { const t = String(v === undefined || v === null ? '' : v); return t.indexOf('|') >= 0 ? t.split('|').pop().trim() : t; }
 function semSenhaAtu(s) { const v = String(s || '').trim().toLowerCase(); return !v || v === '-' || v === '--' || v.indexOf('resetar') >= 0; }
@@ -2954,8 +2987,11 @@ let rkGpList = [];
 function montarArvoreDados() {
   const fAcc = document.getElementById('rk-acc').value;
   const porGp = {};
-  getFilteredRows().forEach(function (row) {
-    const l = lojaDe(row);
+  const baseRk = getFilteredRows().map(lojaDe);
+  renderCombos(baseRk);
+  const cb = comboDe(rkCombo);
+  baseRk.filter(function (l) { return !cb || cb[2](l); }).forEach(function (l) {
+    const row = l.row;
     const gpNome = l.gp || '(sem GP)';
     const gp = porGp[gpNome] || (porGp[gpNome] = { nome: gpNome, gns: {} });
     const g = gp.gns[l.gnId] || (gp.gns[l.gnId] = { id: l.gnId, nome: (gnInfoById[l.gnId] || {}).nome || row[I_('GN_NOME')], variantes: (gnInfoById[l.gnId] || {}).variantes || [], lojas: [] });
@@ -2969,13 +3005,15 @@ function montarArvoreDados() {
       g.semLojas = g.lojas.filter(function (l) { return l.sem; });
       g.desLojas = g.lojas.filter(function (l) { return l.des; });
       g.qSem = g.semLojas.length; g.qDes = g.desLojas.length; g.qTot = g.lojas.length;
+      g.qPA = g.semLojas.filter(COMBOS[0][2]).length;
       g.contato = contatoAtu('GN', id);
       g.acesso = g.contato.email ? diasDesdeAcesso(g.contato.email) : null;
       return g;
     }).filter(function (g) { return !fAcc || accClass(g.acesso) === fAcc; });
     gns.sort(function (a, b) { return b.qSem - a.qSem || accRank(b.acesso) - accRank(a.acesso) || a.nome.localeCompare(b.nome, 'pt-BR'); });
     return { nome: gp.nome, gns: gns, contato: cGp, acesso: cGp.email ? diasDesdeAcesso(cGp.email) : null,
-      qSem: gns.reduce(function (s, g) { return s + g.qSem; }, 0), qDes: gns.reduce(function (s, g) { return s + g.qDes; }, 0), qTot: gns.reduce(function (s, g) { return s + g.qTot; }, 0) };
+      qSem: gns.reduce(function (s, g) { return s + g.qSem; }, 0), qDes: gns.reduce(function (s, g) { return s + g.qDes; }, 0), qTot: gns.reduce(function (s, g) { return s + g.qTot; }, 0),
+      qPA: gns.reduce(function (s, g) { return s + g.qPA; }, 0) };
   }).filter(function (gp) { return gp.gns.length; });
   rkGpList.sort(function (a, b) { return b.qSem - a.qSem || accRank(b.acesso) - accRank(a.acesso); });
 }
@@ -2993,6 +3031,7 @@ function renderGnRanking() {
     return '<td class="num" title="' + t + '"><div class="qty"><div class="bar"><span style="width:' + (q / max * 100) + '%"></span></div><b>' + q + '</b>' +
       (des ? '<span class="des-chip" title="' + des + ' com estoque desatualizado">+' + des + '</span>' : '<span class="des-chip vazio"></span>') + '</div></td>';
   }
+  function paCell(n) { return '<td class="pt-cel">' + (n ? '<span class="pa-chip">' + n + '</span>' : '<span style="color:var(--muted)">0</span>') + '</td>'; }
   function ckGrupo(lojas) {
     if (!lojas.length) return '<input type="checkbox" class="ck" disabled>';
     const marc = lojas.filter(function (l) { return rkSelecionadas.has(l.cnpj); }).length;
@@ -3017,12 +3056,12 @@ function renderGnRanking() {
   rkGpList.forEach(function (gp, gi) {
     const kGp = 'gp:' + gp.nome, gpOpen = !!rkAbertos[kGp];
     totGn += gp.gns.length;
-    if (!first) html += '<tr class="gap"><td colspan="5"></td></tr>';
+    if (!first) html += '<tr class="gap"><td colspan="6"></td></tr>';
     first = false;
     html += '<tr class="gp"><td><div class="nome-cel">' + (M ? ckGrupo([].concat.apply([], gp.gns.map(function (g) { return g.semLojas; }))) : '') +
       '<button class="arrow' + (gpOpen ? ' open' : '') + '" data-k="' + atuEsc(kGp) + '">▶</button><span class="lvl">GP</span>' +
       '<div><div class="nome">' + atuEsc(gp.nome) + '</div><div class="sub-linha">' + gp.gns.length + ' GNs · ' + contatoLinha(gp.contato) + '</div></div></div></td>' +
-      qtyCell(gp.qSem, maxGp, gp.qTot, gp.qDes) + '<td class="num">' + gp.qTot + '</td><td>' + accBadge(gp.acesso) + '</td>' +
+      qtyCell(gp.qSem, maxGp, gp.qTot, gp.qDes) + '<td class="num">' + gp.qTot + '</td>' + paCell(gp.qPA) + '<td>' + accBadge(gp.acesso) + '</td>' +
       '<td>' + acoes('GP', gp.nome, gp.contato, gp.qTot > 0) + '</td></tr>';
     if (!gpOpen) return;
     gp.gns.forEach(function (g) {
@@ -3031,11 +3070,11 @@ function renderGnRanking() {
         '<button class="arrow' + (gnOpen ? ' open' : '') + '" data-k="' + atuEsc(kGn) + '">▶</button><span class="lvl">GN</span>' +
         '<div><div class="nome">' + atuEsc(g.nome) + (g.variantes.length ? ' <span class="info" title="Também aparece na planilha como: ' + atuEsc(g.variantes.join(' · ')) + '">ⓘ</span>' : '') + '</div>' +
         '<div class="sub-linha">' + contatoLinha(g.contato) + '</div></div></div></td>' +
-        qtyCell(g.qSem, maxGn, g.qTot, g.qDes) + '<td class="num">' + g.qTot + '</td><td>' + accBadge(g.acesso) + '</td>' +
+        qtyCell(g.qSem, maxGn, g.qTot, g.qDes) + '<td class="num">' + g.qTot + '</td>' + paCell(g.qPA) + '<td>' + accBadge(g.acesso) + '</td>' +
         '<td>' + acoes('GN', g.id, g.contato, g.qSem > 0) + '</td></tr>';
       if (!gnOpen) return;
       const lojas = g.semLojas.concat(g.desLojas);
-      if (!lojas.length) { html += '<tr class="loja"><td colspan="5" style="color:var(--muted)">Nenhuma loja sem estoque ou desatualizada 🎉</td></tr>'; return; }
+      if (!lojas.length) { html += '<tr class="loja"><td colspan="6" style="color:var(--muted)">Nenhuma loja sem estoque ou desatualizada 🎉</td></tr>'; return; }
       lojas.forEach(function (l) {
         const s = senhaTxtAtu(l.senha);
         html += '<tr class="loja"><td><div class="nome-cel">' + (M ? '<input type="checkbox" class="ck" data-cnpj="' + l.cnpj + '"' + (rkSelecionadas.has(l.cnpj) ? ' checked' : '') + '>' : '') +
@@ -3043,7 +3082,7 @@ function renderGnRanking() {
           '<div class="sub-linha">👤 ' + atuEsc(l.resp || 'sem responsável') + ' · ' + (l.tel ? '<button class="tel-link" data-tel-copy="LOJA" data-ref="' + l.cnpj + '" data-tel="' + l.tel + '" title="Copiar número para ligar">📞 ' + telFmtAtu(l.tel) + '</button>' : '<span class="tel-link vazio">sem telefone</span>') + '</div>' +
           '<div class="sub-linha mono">' + atuEsc(l.login) + ' · <span class="' + (s === 'resetar' ? 'reset-txt' : '') + '">' + atuEsc(s) + '</span></div></div></div></td>' +
           '<td class="num">' + (l.sem ? '<span class="badge b-sem">Sem estoque</span>' : '<span class="badge b-des" title="' + atuEsc(l.faixa) + '">Desatualizado</span>') + '</td>' +
-          '<td class="num" style="color:var(--muted)">' + (l.sem ? '' : atuEsc(l.estoque) + ' carros') + '</td><td></td>' +
+          '<td class="num" style="color:var(--muted)">' + (l.sem ? '' : atuEsc(l.estoque) + ' carros') + '</td><td class="pt-cel"><div class="pt-badges">' + badgePgto(l.pgto) + badgeTermo(l.termo) + '</div></td><td></td>' +
           '<td><div class="row-actions">' +
           (l.tel ? '<button class="icon-btn wa" data-wa="LOJA" data-ref="' + l.cnpj + '" data-tel="' + l.tel + '" title="WhatsApp do responsável">' + ICON_WA + '</button>' : '<button class="icon-btn wa" disabled title="Loja sem telefone">' + ICON_WA + '</button>') +
           '<button class="btn btn-sm btn-secondary" data-copy-loja="' + l.cnpj + '" title="Mensagem + login, senha e link do painel">📋 Copiar</button>' +
@@ -3053,7 +3092,7 @@ function renderGnRanking() {
       });
     });
   });
-  document.getElementById('rk-body').innerHTML = html || '<tr><td colspan="5" style="color:var(--muted)">Nenhum GN com esses filtros.</td></tr>';
+  document.getElementById('rk-body').innerHTML = html || '<tr><td colspan="6" style="color:var(--muted)">Nenhum GN com esses filtros.</td></tr>';
   document.getElementById('ranking-results-count').textContent = rkGpList.length + ' GP(s) · ' + totGn + ' GN(s) — ordem: mais lojas sem estoque primeiro; empate → quem acessa menos o Dash primeiro. Segue os filtros acima.';
   document.querySelectorAll('#rk-body .ck[data-ind]').forEach(function (c) { c.indeterminate = true; });
   atualizarBatchBar();
@@ -3068,6 +3107,11 @@ let popCtx = null;
 function fecharPop() { document.getElementById('pop-copiar').classList.remove('open'); popCtx = null; }
 document.addEventListener('click', function (e) { if (!e.target.closest('#pop-copiar') && !e.target.closest('[data-menu]')) fecharPop(); });
 window.addEventListener('scroll', fecharPop, true);
+document.getElementById('rk-combos').addEventListener('click', function (e) {
+  const b = e.target.closest('[data-combo]'); if (!b) return;
+  rkCombo = rkCombo === b.dataset.combo ? '' : b.dataset.combo;
+  renderGnRanking();
+});
 document.getElementById('rk-body').addEventListener('click', function (e) {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   if (b.dataset.menu) {
@@ -3636,6 +3680,49 @@ async function abrirRegistro(cnpj) {
   if (!regCarregado) { regCarregado = true; await carregarManuais(); renderHistRegistro(); }
 }
 
+/* ==================== PRÉVIA: Status Pgto e Termo de aceite ==================== */
+const PREVIA = false; // true = prévia local: não grava nada na planilha (Logs, Atuação) e simula o termo
+let termoSimulado = false;
+function pgtoLabel(v) {
+  const t = normalizeKey(v);
+  if (!t) return 'Sem status';
+  if (t === 'paga' || t === 'pago') return 'Pago';
+  if (t.indexOf('atraso') >= 0) return 'Em atraso';
+  return toTitleCase(String(v));
+}
+function termoSimuladoDe(cnpj) {
+  let h = 0; String(cnpj).split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 1000; });
+  return h < 550 ? 'Aceito' : h < 800 ? 'Pendente' : h < 900 ? 'Expirado' : 'Sem registro';
+}
+function normalizarPgtoTermo(rows, objects) {
+  const iP = EXPOSED_HEADERS.indexOf('Status Pgto'), iT = EXPOSED_HEADERS.indexOf('Status Termo'), iC = EXPOSED_HEADERS.indexOf('REV_CNPJ');
+  termoSimulado = PREVIA && !objects.some(function (o) { return o['Status Termo'] !== undefined; });
+  rows.forEach(function (r) {
+    r[iP] = pgtoLabel(r[iP]);
+    r[iT] = termoSimulado ? termoSimuladoDe(r[iC]) : (String(r[iT] || '').trim() || 'Sem registro');
+  });
+  const av = document.getElementById('previa-aviso');
+  if (av) av.style.display = termoSimulado ? 'block' : 'none';
+}
+const COMBOS = [
+  ['pa', 'Pagou e aceitou', function (l) { return l.pgto === 'Pago' && l.termo === 'Aceito'; }],
+  ['sp', 'Só pagou', function (l) { return l.pgto === 'Pago' && l.termo !== 'Aceito'; }],
+  ['sa', 'Só aceitou', function (l) { return l.pgto !== 'Pago' && l.termo === 'Aceito'; }],
+  ['nd', 'Nenhum dos dois', function (l) { return l.pgto !== 'Pago' && l.termo !== 'Aceito'; }]
+];
+let rkCombo = '';
+function comboDe(id) { return COMBOS.find(function (c) { return c[0] === id; }); }
+function badgePgto(v) { return '<span class="badge ' + (v === 'Pago' ? 'b-grn' : 'b-mus') + '">' + atuEsc(v) + '</span>'; }
+function badgeTermo(v) { return '<span class="badge ' + (v === 'Aceito' ? 'b-grn' : v === 'Pendente' ? 'b-mus' : v === 'Expirado' ? 'b-sem' : 'b-cinza') + '">' + atuEsc(v) + '</span>'; }
+function renderCombos(base) {
+  const el = document.getElementById('rk-combos');
+  if (!el) return;
+  el.innerHTML = COMBOS.map(function (c) {
+    const n = base.filter(function (l) { return l.sem && c[2](l); }).length;
+    return '<button type="button" class="combo' + (rkCombo === c[0] ? ' on' : '') + ' combo-' + c[0] + '" data-combo="' + c[0] + '"><span class="combo-l">' + c[1] + '</span><span class="combo-n">' + n + '</span><span class="combo-s">lojas sem estoque</span></button>';
+  }).join('');
+}
+
 /* ==================== DADOS ==================== */
 async function loadData() {
   showStatus('Carregando dados...', 'info');
@@ -3656,6 +3743,7 @@ async function loadData() {
     (function () { const iS = EXPOSED_HEADERS.indexOf('Senha'); allRowsFull.forEach(function (r) { r[iS] = limparSenhaOrigem(r[iS]); }); })();
     // (17/11/2026) mesmo GN com nomes diferentes vira 1 só (telefone + nome) — corrige filtro de GN, ranking e Excel
     unificarGnsReais(allRowsFull);
+    normalizarPgtoTermo(allRowsFull, objects);
 
     if (userRole === 'ultra' || userRole === 'ultra_externo') {
       // Ultra e Ultra Externo veem a carteira de todos, sem restrição
@@ -3985,6 +4073,7 @@ document.getElementById('clear-filters-btn').addEventListener('click', function 
     });
     updateMultiSelectButton(id);
   });
+  rkCombo = '';
   renderTable();
 });
 
