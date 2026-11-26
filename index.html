@@ -865,6 +865,10 @@
       <label>Termo de aceite</label>
       <div class="msel" id="f-termo"></div>
     </div>
+    <div class="field">
+      <label>Feirão Contratado</label>
+      <div class="msel" id="f-feirao"></div>
+    </div>
 
     <div class="actions">
       <button class="btn btn-gold" id="refresh-btn">↻ Atualizar</button>
@@ -885,6 +889,7 @@
     <div class="charts-grid">
       <div class="chart-box"><canvas id="chart-estoque"></canvas></div>
     </div>
+    <div id="chart-nota" style="text-align:center;font-size:12.5px;color:var(--muted);margin:-6px 0 14px"></div>
 
     <div id="results-count"></div>
 
@@ -1290,6 +1295,8 @@ const EXPOSED_HEADERS = [
   'Telefone Onboarding',  // (17/11/2026) WhatsApp/telefone do responsável da loja
   'Status Pgto',   // (PRÉVIA 23/11) coluna R da Base_lojas -> Pago / Em atraso
   'Status Termo',  // (PRÉVIA 23/11) aceite do termo (V3) -> coluna nova S da Base_lojas
+  'Feirão Contratado',  // (26/11/2026) coluna T: feirões da loja (ex.: "3 Feirões + Feirão Dezembro")
+  'Vendas',             // (26/11/2026) coluna U: cada venda da Resultado_Dezembro26 ("status~feirão|...") — o gráfico conta por venda
   'Telefone GN'   // (17/11/2026) id do GN no Ranking/Atuação; na Base_lojas antiga o cabeçalho era "Envio Atualização Estoque"
 ];
 
@@ -1300,7 +1307,8 @@ const FILTER_COLUMNS = {
   'f-faixa-atualizacao': 'Faixa de Atualização',
   'f-comercial': 'Comercial',
   'f-pgto': 'Status Pgto',
-  'f-termo': 'Status Termo'
+  'f-termo': 'Status Termo',
+  'f-feirao': 'Feirão Contratado'
 };
 
 // Cada filtro da toolbar agora aceita múltiplos valores marcados ao mesmo
@@ -1333,7 +1341,7 @@ const RESET_SENHA_TEXT = 'Resetar Senha';
 const RESET_SENHA_URL = 'https://console.usadosbr.com/painel-revenda';
 
 // Colunas "reais" exibidas na tabela / CSV / e-mail (subconjunto de EXPOSED_HEADERS)
-const REAL_DISPLAY_HEADERS = ['REV_CNPJ', 'GN_NOME', 'REV_NOME', 'Estoque', 'Login', 'Senha'];
+const REAL_DISPLAY_HEADERS = ['REV_CNPJ', 'GN_NOME', 'REV_NOME', 'Feirão Contratado', 'Estoque', 'Login', 'Senha'];
 
 // Colunas que quebram linha em vez de esticar a tabela (nomes longos)
 const WRAP_COLUMNS = ['REV_NOME'];
@@ -1362,7 +1370,7 @@ function toDisplayRow(row) {
 // mesmas colunas da tabela do Dash + GP_NOME. GP_NOME fica só no relatório
 // baixado, nunca na tabela em tela (REAL_DISPLAY_HEADERS/DISPLAY_HEADERS
 // continuam sem ela) — pedido do usuário em 15/09/2026.
-const REPORT_DISPLAY_HEADERS = ['REV_CNPJ', 'GP_NOME', 'GN_NOME', 'REV_NOME', 'Estoque', 'Login', 'Senha'];
+const REPORT_DISPLAY_HEADERS = ['REV_CNPJ', 'GP_NOME', 'GN_NOME', 'REV_NOME', 'Feirão Contratado', 'Estoque', 'Login', 'Senha'];
 const REPORT_DISPLAY_INDEXES = REPORT_DISPLAY_HEADERS.map(h => EXPOSED_HEADERS.indexOf(h));
 const REPORT_HEADERS = REPORT_DISPLAY_HEADERS.concat(EXTRA_COLUMNS.map(c => c.header));
 
@@ -3695,6 +3703,28 @@ function pgtoLabel(v) {
   return toTitleCase(String(v));
 }
 function ehPago(v) { return PGTO_PAGO.indexOf(v) >= 0; }
+// (26/11/2026) Status Pgto e Feirão Contratado são filtrados pelas VENDAS da loja (basta uma venda bater)
+const FILTRO_POR_VENDA = { 'Status Pgto': 'pgto', 'Feirão Contratado': 'feirao' };
+function valoresFiltro(row, colName) {
+  const campo = FILTRO_POR_VENDA[colName];
+  if (campo && row.vendas) return row.vendas.map(function (v) { return v[campo]; });
+  return [String(row[allHeaders.indexOf(colName)])];
+}
+// quantas vendas da loja passam pelos filtros de Status Pgto e Feirão ao mesmo tempo (peso no gráfico)
+function pesoVendas(row) {
+  if (!row.vendas) return 1;
+  const sp = filterSelections['f-pgto'], sf = filterSelections['f-feirao'];
+  return row.vendas.filter(function (v) { return (!sp || !sp.size || sp.has(v.pgto)) && (!sf || !sf.size || sf.has(v.feirao)); }).length;
+}
+// (26/11/2026) mesmos rótulos do site: "Feirão Dezembro", "3 Feirões", "2 Feirões"
+function feiraoLabel(v) {
+  const t = normalizeKey(v);
+  if (!t) return '—';
+  if (t.indexOf('dezembro') >= 0) return 'Feirão Dezembro';
+  const m = t.match(/(\d)\s*feir/);
+  if (m) return m[1] + ' Feirões';
+  return String(v).trim();
+}
 function termoSimuladoDe(cnpj) {
   let h = 0; String(cnpj).split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 1000; });
   return h < 550 ? 'Aceito' : h < 800 ? 'Pendente' : h < 900 ? 'Expirado' : 'Sem registro';
@@ -3702,8 +3732,17 @@ function termoSimuladoDe(cnpj) {
 function normalizarPgtoTermo(rows, objects) {
   const iP = EXPOSED_HEADERS.indexOf('Status Pgto'), iT = EXPOSED_HEADERS.indexOf('Status Termo'), iC = EXPOSED_HEADERS.indexOf('REV_CNPJ');
   termoSimulado = PREVIA && !objects.some(function (o) { return o['Status Termo'] !== undefined; });
+  const iF = EXPOSED_HEADERS.indexOf('Feirão Contratado'), iV = EXPOSED_HEADERS.indexOf('Vendas');
   rows.forEach(function (r) {
     r[iP] = pgtoLabel(r[iP]);
+    // (26/11/2026) vendas da loja (1 por linha da Resultado_Dezembro26): o gráfico e os filtros de Status Pgto/Feirão olham para elas
+    const vs = String(r[iV] || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) {
+      const p = x.split('~'); return { pgto: pgtoLabel(p[0]), feirao: feiraoLabel(p[1]) };
+    });
+    r.vendas = vs.length ? vs : [{ pgto: r[iP], feirao: feiraoLabel(String(r[iF] || '').split('+')[0]) }];
+    const fs = [];
+    r.vendas.forEach(function (v) { if (v.feirao !== '—' && fs.indexOf(v.feirao) === -1) fs.push(v.feirao); });
+    r[iF] = fs.join(' + ') || '—';
     r[iT] = termoSimulado ? termoSimuladoDe(r[iC]) : (String(r[iT] || '').trim() || 'Sem registro');
   });
   const av = document.getElementById('previa-aviso');
@@ -3834,8 +3873,9 @@ function populateFilterOptions() {
 
     const values = new Set();
     allRows.forEach(function (row) {
-      const v = row[colIndex];
-      if (v !== '' && v !== null && v !== undefined) values.add(String(v));
+      valoresFiltro(row, colName).forEach(function (v) {
+        if (v !== '' && v !== null && v !== undefined && v !== '—') values.add(String(v));
+      });
     });
 
     // Mantém marcados só os valores que continuam existindo nos dados
@@ -3887,7 +3927,7 @@ function getFilteredRows() {
   return allRows.filter(function (row) {
     for (const colName in activeFilters) {
       const idx = allHeaders.indexOf(colName);
-      if (idx !== -1 && !activeFilters[colName].has(String(row[idx]))) return false;
+      if (idx !== -1 && !valoresFiltro(row, colName).some(function (v) { return activeFilters[colName].has(String(v)); })) return false;
     }
     if (search) {
       const hay = row.join(' ').toLowerCase();
@@ -3980,11 +4020,23 @@ function renderTable() {
 function updateCharts(rows) {
   let comEstoque = 0, semEstoque = 0;
 
+  // (26/11/2026) o gráfico conta por VENDA, como o site (loja que comprou 2 feirões conta 2); a tabela continua por loja
+  let lojasNoGrafico = 0;
   rows.forEach(function (row) {
     const critStatus = isEstoqueCritico(row);
-    if (critStatus === true) semEstoque++;
-    else if (critStatus === false) comEstoque++;
+    const peso = pesoVendas(row);
+    if (critStatus === null || !peso) return;
+    lojasNoGrafico++;
+    if (critStatus === true) semEstoque += peso;
+    else comEstoque += peso;
   });
+  const nota = document.getElementById('chart-nota');
+  if (nota) {
+    const nv = comEstoque + semEstoque;
+    nota.textContent = nv !== lojasNoGrafico
+      ? 'Gráfico contado por venda, como o site: ' + nv.toLocaleString('pt-BR') + ' vendas de ' + lojasNoGrafico.toLocaleString('pt-BR') + ' lojas (' + comEstoque.toLocaleString('pt-BR') + ' com estoque, ' + semEstoque.toLocaleString('pt-BR') + ' sem).'
+      : 'Gráfico contado por venda, como o site: ' + nv.toLocaleString('pt-BR') + ' vendas (' + comEstoque.toLocaleString('pt-BR') + ' com estoque, ' + semEstoque.toLocaleString('pt-BR') + ' sem).';
+  }
 
   renderDoughnut('chart-estoque', 'Estoque: Com Estoque x Sem Estoque',
     ['Com Estoque', 'Sem Estoque'], [comEstoque, semEstoque], ['#2E8B57', '#B23A48']);
