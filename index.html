@@ -3683,13 +3683,18 @@ async function abrirRegistro(cnpj) {
 /* ==================== PRÉVIA: Status Pgto e Termo de aceite ==================== */
 const PREVIA = false; // true = prévia local: não grava nada na planilha (Logs, Atuação) e simula o termo
 let termoSimulado = false;
+// (26/11/2026) mesmos nomes do site acompanhamentosuperfeiraoc6 (aba Resultado_Dezembro26): Quitado, Em Dia, Pendencia Pgto, Pendente Aceite
+const PGTO_SITE = { 'quitado': 'Quitado', 'em dia': 'Em Dia', 'pendencia pgto': 'Pendencia Pgto', 'pendente aceite': 'Pendente Aceite', 'sem status': 'Sem status' };
+const PGTO_PAGO = ['Quitado', 'Em Dia', 'Pago'];
 function pgtoLabel(v) {
-  const t = normalizeKey(v);
+  const t = normalizeKey(v).replace(/\s+/g, ' ');
   if (!t) return 'Sem status';
+  if (PGTO_SITE[t]) return PGTO_SITE[t];
   if (t === 'paga' || t === 'pago') return 'Pago';
   if (t.indexOf('atraso') >= 0) return 'Em atraso';
   return toTitleCase(String(v));
 }
+function ehPago(v) { return PGTO_PAGO.indexOf(v) >= 0; }
 function termoSimuladoDe(cnpj) {
   let h = 0; String(cnpj).split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 1000; });
   return h < 550 ? 'Aceito' : h < 800 ? 'Pendente' : h < 900 ? 'Expirado' : 'Sem registro';
@@ -3705,14 +3710,14 @@ function normalizarPgtoTermo(rows, objects) {
   if (av) av.style.display = termoSimulado ? 'block' : 'none';
 }
 const COMBOS = [
-  ['pa', 'Pagou e aceitou', function (l) { return l.pgto === 'Pago' && l.termo === 'Aceito'; }],
-  ['sp', 'Só pagou', function (l) { return l.pgto === 'Pago' && l.termo !== 'Aceito'; }],
-  ['sa', 'Só aceitou', function (l) { return l.pgto !== 'Pago' && l.termo === 'Aceito'; }],
-  ['nd', 'Nenhum dos dois', function (l) { return l.pgto !== 'Pago' && l.termo !== 'Aceito'; }]
+  ['pa', 'Pagou e aceitou', function (l) { return ehPago(l.pgto) && l.termo === 'Aceito'; }],
+  ['sp', 'Só pagou', function (l) { return ehPago(l.pgto) && l.termo !== 'Aceito'; }],
+  ['sa', 'Só aceitou', function (l) { return !ehPago(l.pgto) && l.termo === 'Aceito'; }],
+  ['nd', 'Nenhum dos dois', function (l) { return !ehPago(l.pgto) && l.termo !== 'Aceito'; }]
 ];
 let rkCombo = '';
 function comboDe(id) { return COMBOS.find(function (c) { return c[0] === id; }); }
-function badgePgto(v) { return '<span class="badge ' + (v === 'Pago' ? 'b-grn' : 'b-mus') + '">' + atuEsc(v) + '</span>'; }
+function badgePgto(v) { return '<span class="badge ' + (ehPago(v) ? 'b-grn' : (v === 'Pendencia Pgto' || v === 'Em atraso') ? 'b-mus' : 'b-cinza') + '">' + atuEsc(v) + '</span>'; }
 function badgeTermo(v) { return '<span class="badge ' + (v === 'Aceito' ? 'b-grn' : v === 'Pendente' ? 'b-mus' : v === 'Expirado' ? 'b-sem' : 'b-cinza') + '">' + atuEsc(v) + '</span>'; }
 function renderCombos(base) {
   const el = document.getElementById('rk-combos');
