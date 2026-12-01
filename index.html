@@ -1086,6 +1086,10 @@
         <select id="disparos-f-msg"><option value="">Todas</option></select>
       </div>
       <div class="field">
+        <label>Visão</label>
+        <select id="disparos-visao"><option value="geral">Visão geral (todos os disparos)</option><option value="unico">Contato único (último status)</option></select>
+      </div>
+      <div class="field">
         <label>De</label>
         <input type="date" id="disparos-de" />
       </div>
@@ -2487,13 +2491,13 @@ function buildPhoneIndex(objects) {
 // Casa uma linha de WhatsApp com a loja: primeiro pelo CNPJ, depois pelo telefone.
 function matchWhatsRow(r) { return (r.cnpj && cnpjIndex[r.cnpj]) || phoneIndex[r.num] || null; }
 async function loadNeppoRetorno() {
-  neppoRows = []; neppoAviso = '';
+  const rowsTmp = []; neppoAviso = '';
   try {
     const res = await fetch(gvizUrl(NEPPO_TAB, true), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const csv = normalizaCsvGviz(await res.text());
     const first = splitCSVLine(csv.replace(/\r\n/g, '\n').split('\n')[0]).map(function (h) { return h.trim(); });
-    if (!NEPPO_EXPECTED_HEADERS.every(function (h, i) { return first[i] === h; })) return; // aba ainda não existe
+    if (!NEPPO_EXPECTED_HEADERS.every(function (h, i) { return first[i] === h; })) { neppoRows = []; return; } // aba ainda não existe
     const seen = {}; let sci = 0;
     parseCSVToObjects(csv).forEach(function (o, i) {
       const rawTel = String(o['Telefone'] || '').trim(), rawCnpj = String(o['CNPJ'] || '').trim();
@@ -2509,8 +2513,9 @@ async function loadNeppoRetorno() {
       const r = { ordem: i, nome: o['Nome'] || '', num: num, cnpj: cnpj, status: status, hora: hora, t: parseDisparoHora(hora),
         motivo: status === 'ERRO' ? rawSt : '', msg: msg, match: null };
       r.match = matchWhatsRow(r);
-      neppoRows.push(r);
+      rowsTmp.push(r);
     });
+    neppoRows = rowsTmp;   // troca de uma vez só: duas cargas ao mesmo tempo não somam as linhas
     if (sci) neppoAviso = sci + ' linha(s) com Telefone/CNPJ em notação científica (ex.: 5,5E+12) foram ignoradas — na aba Disparos_Whatsapp, formate as colunas B e C como "Texto simples" e digite de novo.';
   } catch (e) { neppoRows = []; }
 }
@@ -2639,11 +2644,11 @@ function buildProblemRows() {
     if (!atual || (r.t !== null && atual.t !== null ? r.t >= atual.t : r.ordem >= atual.ordem)) ult[k] = r;
   });
   const WS = { ERRO: ['WhatsApp recusado/falha', 'erro'], ENVIADA: ['WhatsApp enviado', 'ok'], RECEBIDA: ['WhatsApp entregue', 'ok'], LIDA: ['WhatsApp lido', 'ok'], PENDENTE: ['WhatsApp sem status', 'aviso'] };
-  Object.keys(ult).forEach(function (k) {
-    const r = ult[k];
+  neppoRows.forEach(function (r) {
+    r.ultimo = (ult[r.msg + '|' + (r.num || r.cnpj)] === r);
     const st = WS[r.status] || [('WhatsApp ' + (r.status || '').toLowerCase()).trim(), 'aviso'];
     const m = r.match;
-    rows.push({ canal: 'WhatsApp', problema: st[0], tipo: st[1],
+    rows.push({ canal: 'WhatsApp', ultimo: r.ultimo, problema: st[0], tipo: st[1],
       contato: (formatPhone(r.num) || r.cnpj || '') + (r.nome && r.nome.indexOf('whatsapp_') !== 0 ? ' · ' + r.nome : ''),
       loja: m ? (m.tipo === 'loja' ? m.loja : '(telefone do GN)') : 'Sem loja na base',
       gn: m ? m.gn : '', msg: r.msg,
@@ -2698,9 +2703,10 @@ function renderDisparosStats() {
   const wa = noPeriodo.filter(function (r) { return r.canal === 'WhatsApp'; });
   const conta = function (txt) { return wa.filter(function (r) { return r.problema === txt; }).length; };
   const erroW = wa.filter(function (r) { return r.tipo === 'erro'; }).length;
-  card('stat-card-c6', 'WhatsApp', String(wa.length), wa.length ? (Math.round(erroW / wa.length * 1000) / 10).toString().replace('.', ',') + '% com erro' + per : 'Preencha a aba Disparos_Whatsapp',
+  card('stat-card-c6', 'WhatsApp', String(wa.length), wa.length ? (disparosVisao === 'unico' ? 'contatos · ' : 'disparos · ') + (Math.round(erroW / wa.length * 1000) / 10).toString().replace('.', ',') + '% com erro' + per : 'Preencha a aba Disparos_Whatsapp',
     ['Lidas: ' + conta('WhatsApp lido'), 'Entregues: ' + conta('WhatsApp entregue'), 'Enviadas: ' + conta('WhatsApp enviado'), 'Recusados/falhas: ' + erroW]);
-  const nN = wa.length, nS = wa.filter(function (r) { return r.loja === 'Sem loja na base'; }).length;
+  const waU = wa.filter(function (r) { return r.ultimo !== false; });
+  const nN = waU.length, nS = waU.filter(function (r) { return r.loja === 'Sem loja na base'; }).length;
   card(nS && nN && nS / nN > 0.2 ? 'stat-card-warn' : '', 'Contatos sem loja na base', String(nS),
     nN ? Math.round(nS / nN * 100) + '% dos ' + nN + ' contatos de WhatsApp' : '',
     ['CNPJ ou telefone não encontrados na Base_lojas']);
@@ -2722,7 +2728,10 @@ function fillDisparosFilters() {
 }
 
 // (17/11/2026) filtro de data da aba Disparos — vale para a lista E para os cards
+let disparosVisao = 'geral';
+function disparoVisaoOk(r) { return !(disparosVisao === 'unico' && r.canal === 'WhatsApp' && r.ultimo === false); }
 function dentroDoPeriodoDisparo(r) {
+  if (!disparoVisaoOk(r)) return false;
   const de = document.getElementById('disparos-de').value, ate = document.getElementById('disparos-ate').value;
   if (!de && !ate) return true;
   if (r.t === null || r.t === undefined) return false;
@@ -2763,11 +2772,12 @@ function renderDisparosTable() {
     });
     tb.appendChild(tr);
   });
-  document.getElementById('disparos-results-count').textContent = rows.length + ' de ' + disparosViewRows.length + ' envio(s)';
+  document.getElementById('disparos-results-count').textContent = rows.length + ' de ' + disparosViewRows.filter(disparoVisaoOk).length + ' envio(s)';
 }
 
 ['disparos-search'].forEach(function (id) { document.getElementById(id).addEventListener('input', renderDisparosTable); });
 ['disparos-f-canal', 'disparos-f-problema', 'disparos-f-msg'].forEach(function (id) { document.getElementById(id).addEventListener('change', renderDisparosTable); });
+document.getElementById('disparos-visao').addEventListener('change', function () { disparosVisao = this.value; renderDisparosStats(); renderDisparosTable(); });
 ['disparos-de', 'disparos-ate'].forEach(function (id) { document.getElementById(id).addEventListener('change', function () { renderDisparosStats(); renderDisparosTable(); }); });
 document.getElementById('disparos-refresh-btn').addEventListener('click', openDisparosView);
 document.getElementById('disparos-download-btn').addEventListener('click', function () {
